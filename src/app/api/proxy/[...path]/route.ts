@@ -19,7 +19,7 @@ async function handleProxyRequest(
   const { path } = await context.params;
   
   // 🔥 NOUVEAU : Détecter si on doit utiliser API_URLW
-  const isWSEndpoint = path[0] === "ws-url";
+  const isWSEndpoint = path[path.length - 1] === "ws-url";
   const API_URL = isWSEndpoint 
     ? process.env.API_URLW  // Pour /api/ws-url, utiliser le backend core
     : process.env.API_URL;  // Pour les autres endpoints, utiliser le relay
