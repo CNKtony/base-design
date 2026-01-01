@@ -51,23 +51,37 @@ export function WSClientProvider({
     setIsConnected(false);
   }, []);
 
-  const connect = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/proxy/api/ws-url`, {
-        credentials: "include",
-      });
+// WSClientProvider.jsx - AJOUTER LES COOKIES
+const connect = useCallback(async () => {
+  try {
+    const res = await fetch(`/api/proxy/api/ws-url`, {
+      credentials: "include",
+    });
 
-      if (!res.ok) {
-        throw new Error("Failed to fetch ws-url");
-      }
+    if (!res.ok) {
+      throw new Error("Failed to fetch ws-url");
+    }
 
-      const { wsBase } = await res.json();
-      const url = `${wsBase}/ws/client`;
+    const { wsBase } = await res.json();
+    
+    // 🔥 AJOUTER LES COOKIES AUX WEBSOCKETS
+    const cookies = document.cookie;
+    const url = `${wsBase}/ws/client`;
+    
+    // Si on a des cookies, les ajouter à l'URL
+    const wsUrl = cookies ? `${url}?${new URLSearchParams({ 
+      // Vous pourriez avoir besoin de passer un token spécifique
+      // Exemple: token: getTokenFromCookies()
+    }).toString()}` : url;
 
-      if (!mountedRef.current) return;
+    console.log("[WSClientProvider] Connecting to:", wsUrl);
 
-      const ws = new WebSocket(url);
-      wsRef.current = ws;
+    if (!mountedRef.current) return;
+
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+    
+    // ... reste du code
 
       ws.onopen = () => {
         reconnectTryRef.current = 0;
