@@ -1,167 +1,158 @@
+// word/src/context/WSClientProvider.tsx
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useCallback,
+import React, { 
+  createContext, 
+  useContext, 
+  useEffect, 
+  useRef, 
   useState,
+  useCallback
 } from "react";
 
-type WSMessage = any;
+type WSMessageEvent = MessageEvent;
+type MessageListener = (evt: WSMessageEvent) => void;
 
-type WSContextType = {
-  subscribe: (cb: (msg: WSMessage) => void) => () => void;
+type WSContextValue = {
+  ws: WebSocket | null;
   isConnected: boolean;
+  send: (data: string | Record<string, unknown>) => void;
+  addMessageListener: (fn: MessageListener) => () => void;
+  lastMessage: WSMessageEvent | null;
 };
 
-const WSContext = createContext<WSContextType | null>(null);
+const WSContext = createContext<WSContextValue | undefined>(undefined);
 
-export function WSClientProvider({
-  slug,
-  children,
-}: {
+export function WSClientProvider({ 
+  slug, 
+  children 
+}: { 
   slug: string;
   children: React.ReactNode;
 }) {
   const wsRef = useRef<WebSocket | null>(null);
-  const listeners = useRef(new Set<(msg: WSMessage) => void>());
-  const reconnectTimer = useRef<NodeJS.Timeout | null>(null);
+  const listenersRef = useRef<Set<MessageListener>>(new Set());
+  const reconnectTryRef = useRef(0);
+  const shouldReconnectRef = useRef(true);
   const [isConnected, setIsConnected] = useState(false);
-  const isConnecting = useRef(false);
+  const [lastMessage, setLastMessage] = useState<WSMessageEvent | null>(null);
+  const mountedRef = useRef(true);
 
-  const checkAuth = async (): Promise<boolean> => {
+  const connect = useCallback(async () => {
     try {
-      const me = await fetch(`/api/proxy/api/clients/auth/me?slug=${slug}`, {
-        credentials: "include",
-      });
-      return me.ok;
-    } catch {
-      return false;
-    }
-  };
-
-  const connect = async () => {
-    if (isConnecting.current) return;
-    
-    isConnecting.current = true;
-
-    try {
-      // Vérifier l'authentification d'abord
-      const isAuthenticated = await checkAuth();
-      
-      if (!isAuthenticated) {
-        console.log("[WS] Non authentifié, connexion différée");
-        isConnecting.current = false;
-        return;
-      }
-
-      // Récupérer l'URL WebSocket
+      // get dynamic ws base (http vs https -> ws/wss)
       const res = await fetch(`/api/proxy/api/ws-url`, { 
         credentials: "include" 
       });
-      
-      if (!res.ok) {
-        throw new Error("Impossible de récupérer l'URL WebSocket");
-      }
-      
       const { wsBase } = await res.json();
-      const ws = new WebSocket(`${wsBase}/ws/client`);
-      
+      const url = `${wsBase}/ws/client`;
+
+      if (!mountedRef.current) return;
+
+      const ws = new WebSocket(url);
       wsRef.current = ws;
-      isConnecting.current = false;
 
       ws.onopen = () => {
-        console.log("[WS] Connecté");
+        reconnectTryRef.current = 0;
         setIsConnected(true);
+        console.log("[WSClientProvider] connected for slug:", slug);
       };
 
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data);
-          listeners.current.forEach((cb) => cb(msg));
-        } catch {
-          console.warn("[WS] message invalide");
-        }
+      ws.onmessage = (ev) => {
+        setLastMessage(ev);
+        // dispatch to any registered listener
+        listenersRef.current.forEach((fn) => {
+          try {
+            fn(ev);
+          } catch (err) {
+            console.error("[WSClientProvider] listener error", err);
+          }
+        });
       };
 
-      ws.onclose = () => {
-        console.log("[WS] Déconnecté");
-        setIsConnected(false);
+      ws.onclose = (ev) => {
         wsRef.current = null;
-        
-        // Réessayer après un délai
-        reconnectTimer.current = setTimeout(() => {
-          connect();
-        }, 2000);
+        setIsConnected(false);
+        console.log("[WSClientProvider] closed", ev.reason);
+        if (shouldReconnectRef.current && mountedRef.current) {
+          scheduleReconnect();
+        }
       };
 
       ws.onerror = (error) => {
-        console.error("[WS] Erreur WebSocket:", error);
-        ws.close();
+        console.error("[WSClientProvider] WebSocket error:", error);
       };
-    } catch (error) {
-      console.error("[WS] Erreur de connexion:", error);
-      isConnecting.current = false;
-      setIsConnected(false);
-      
-      // Réessayer après un délai en cas d'erreur
-      reconnectTimer.current = setTimeout(() => {
-        connect();
-      }, 5000);
+
+    } catch (err) {
+      console.error("[WSClientProvider] init error", err);
+      if (mountedRef.current) scheduleReconnect();
     }
-  };
-
-  // Surveiller les changements d'authentification
-  useEffect(() => {
-    if (!slug) return;
-
-    let intervalId: NodeJS.Timeout;
-    
-    const startConnectionCheck = () => {
-      // Vérifier régulièrement l'authentification
-      intervalId = setInterval(async () => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-          const isAuthenticated = await checkAuth();
-          if (isAuthenticated) {
-            connect();
-          }
-        }
-      }, 30000); // Vérifier toutes les 3 secondes
-    };
-
-    // Vérifier immédiatement et démarrer la surveillance
-    checkAuth().then((authenticated) => {
-      if (authenticated) {
-        connect();
-      }
-      startConnectionCheck();
-    });
-
-    return () => {
-      if (intervalId) clearInterval(intervalId);
-      wsRef.current?.close();
-      if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-    };
   }, [slug]);
 
-  const subscribe = useCallback((cb: (msg: WSMessage) => void) => {
-    listeners.current.add(cb);
-    return () => listeners.current.delete(cb);
+  const scheduleReconnect = useCallback(() => {
+    reconnectTryRef.current += 1;
+    const attempt = reconnectTryRef.current;
+    // exponential backoff: 1s, 2s, 4s, 8s ... capped at 30s
+    const delay = Math.min(30000, 1000 * Math.pow(2, Math.max(0, attempt - 1)));
+    console.log(`[WSClientProvider] reconnect attempt #${attempt} in ${delay}ms`);
+    setTimeout(() => {
+      if (mountedRef.current && shouldReconnectRef.current) connect();
+    }, delay);
+  }, [connect]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    shouldReconnectRef.current = true;
+    reconnectTryRef.current = 0;
+
+    // Connecter immédiatement
+    connect();
+
+    return () => {
+      mountedRef.current = false;
+      shouldReconnectRef.current = false;
+      
+      // Nettoyer proprement
+      try {
+        if (wsRef.current) {
+          wsRef.current.onclose = null; // Éviter les reconnexions automatiques
+          wsRef.current.close(1000, "Component unmount");
+        }
+      } catch {
+        /* noop */
+      }
+      wsRef.current = null;
+    };
+  }, [connect]);
+
+  const send = useCallback((data: string | Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      console.warn("[WSClientProvider] send failed — socket not open");
+      return;
+    }
+    const payload = typeof data === "string" ? data : JSON.stringify(data);
+    ws.send(payload);
   }, []);
 
-  return (
-    <WSContext.Provider value={{ subscribe, isConnected }}>
-      {children}
-    </WSContext.Provider>
-  );
+  const addMessageListener = useCallback((fn: MessageListener) => {
+    listenersRef.current.add(fn);
+    return () => listenersRef.current.delete(fn);
+  }, []);
+
+  const value: WSContextValue = {
+    ws: wsRef.current,
+    isConnected,
+    send,
+    addMessageListener,
+    lastMessage,
+  };
+
+  return <WSContext.Provider value={value}>{children}</WSContext.Provider>;
 }
 
 export function useWSClient() {
   const ctx = useContext(WSContext);
-  if (!ctx) {
-    throw new Error("useWSClient doit être utilisé dans WSClientProvider");
-  }
+  if (!ctx) throw new Error("useWSClient must be used inside a WSClientProvider");
   return ctx;
 }

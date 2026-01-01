@@ -31,17 +31,26 @@ export default function ContactPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
-  const { subscribe } = useWSClient();
+
+  const { addMessageListener, isConnected } = useWSClient();
 
 
   useEffect(() => {
-  return subscribe((data: Message) => {
-    setMessages((prev) => {
-      const exists = prev.some((m) => m.id === data.id);
-      return exists ? prev : [...prev, data];
+    // Écouter les messages WebSocket
+    const unsubscribe = addMessageListener((evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        setMessages((prev) => {
+          const exists = prev.some((m) => m.id === data.id);
+          return exists ? prev : [...prev, data];
+        });
+      } catch (error) {
+        console.error("Error parsing WebSocket message:", error);
+      }
     });
-  });
-}, []);
+
+    return unsubscribe;
+  }, [addMessageListener]);
 
   // --- Chargement initial et WebSocket ---
   useEffect(() => {

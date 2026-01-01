@@ -20,19 +20,27 @@ export default function ClientMesCommandes() {
   const { slug } = useParams() as { slug: string };
   const [cmds, setCmds] = useState<Cmd[]>([]);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
-  const { subscribe } = useWSClient();
+  const { addMessageListener  } = useWSClient();
   const router = useRouter();
 
 
   useEffect(() => {
-  return subscribe((msg) => {
-    if (msg.type === "commande_update") {
-      setCmds((prev) =>
-        prev.map((c) => (c.id === msg.data.id ? msg.data : c))
-      );
-    }
-  });
-}, []);
+    // Écouter les mises à jour de commandes via WebSocket
+    const unsubscribe = addMessageListener((evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "commande_update") {
+          setCmds((prev) =>
+            prev.map((c) => (c.id === msg.data.id ? msg.data : c))
+          );
+        }
+      } catch (error) {
+        console.error("Error parsing WebSocket message:", error);
+      }
+    });
+
+    return unsubscribe;
+  }, [addMessageListener]);
 
   useEffect(() => {
     if (!slug) return;
