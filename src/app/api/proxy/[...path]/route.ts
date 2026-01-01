@@ -1,4 +1,4 @@
-// src/app/api/proxy/[...path]/route.ts
+// src/app/api/proxy/[...path]/route.ts - VERSION AMÉLIORÉE
 import { NextRequest, NextResponse } from "next/server";
 
 // Fonction pour copier les headers proprement
@@ -10,22 +10,34 @@ function copyHeaders(source: Headers): Headers {
   return target;
 }
 
-// Fonction principale CORRIGÉE
+// Fonction principale AMÉLIORÉE
 async function handleProxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
   method: string
 ) {
   const { path } = await context.params;
-  const API_URL = process.env.API_URL;
+  
+  // 🔥 NOUVEAU : Détecter si on doit utiliser API_URLW
+  const isWSEndpoint = path[0] === "ws-url";
+  const API_URL = isWSEndpoint 
+    ? process.env.API_URLW  // Pour /api/ws-url, utiliser le backend core
+    : process.env.API_URL;  // Pour les autres endpoints, utiliser le relay
+  
   const API_KEY = process.env.API_KEY;
 
   if (!API_URL) {
     return NextResponse.json(
-      { error: "Configuration serveur manquante" },
+      { 
+        error: "Configuration serveur manquante",
+        details: isWSEndpoint ? "API_URLW non configuré" : "API_URL non configuré"
+      },
       { status: 500 }
     );
   }
+
+  console.log(`[PROXY] Using ${isWSEndpoint ? 'API_URLW' : 'API_URL'}:`, API_URL);
+  console.log(`[PROXY] Path:`, path.join('/'));
 
   // 🔥 CORRECTION : Construire l'URL avec query params
   const backendPath = "/" + path.join("/");
@@ -34,15 +46,14 @@ async function handleProxyRequest(
   const url = new URL(backendPath, API_URL);
   
   // 🔥 CRITIQUE : Transmettre les query params au backend
-  // Ils doivent être transmis au relay, pas ajoutés à l'URL du relay
   const searchParams = req.nextUrl.searchParams;
   
   if (searchParams.toString()) {
-    // Ajouter les query params à l'URL du backend CORE (localhost:5000)
     url.search = searchParams.toString();
   }
 
   const targetUrl = url.toString();
+  console.log(`[PROXY] Target URL:`, targetUrl);
 
   try {
     // Récupérer le corps pour les méthodes qui en ont besoin
@@ -65,13 +76,13 @@ async function handleProxyRequest(
     const backendHeaders: Record<string, string> = {
       ...(API_KEY && { "X-API-KEY": API_KEY }),
 
-      ...(req.headers.get("origin") && {"x-frontend-origin": req.headers.get("origin")!,}),
-
-      ...(req.headers.get("host") && {"x-frontend-host": req.headers.get("host")!,}),
-
+      // Headers originaux
+      ...(req.headers.get("origin") && {"x-frontend-origin": req.headers.get("origin")!}),
+      ...(req.headers.get("host") && {"x-frontend-host": req.headers.get("host")!}),
       ...(req.headers.get("Accept") && { "Accept": req.headers.get("Accept")! }),
       ...(req.headers.get("Content-Type") && { "Content-Type": req.headers.get("Content-Type")! }),
       ...(req.headers.get("Authorization") && { "Authorization": req.headers.get("Authorization")! }),
+      
       // 🔥 CRITIQUE : Transmettre les cookies du navigateur au backend
       ...(req.headers.get("Cookie") && { "Cookie": req.headers.get("Cookie")! }),
     };
@@ -84,10 +95,12 @@ async function handleProxyRequest(
     };
 
     const res = await fetch(targetUrl, fetchOptions);
+    console.log(`[PROXY] Backend response:`, res.status, res.statusText);
 
     // Traiter la réponse
     if (!res.ok) {
       const errorText = await res.text();
+      console.error(`[PROXY] Backend error:`, errorText);
       
       return new NextResponse(errorText || "Erreur backend", {
         status: res.status,
@@ -99,8 +112,11 @@ async function handleProxyRequest(
     const responseHeaders = copyHeaders(res.headers);
     
     // ✅ CORRECTION : Ajouter les headers CORS nécessaires
-    responseHeaders.set("Access-Control-Allow-Origin", req.headers.get("origin") || "*");
+    const origin = req.headers.get("origin");
+    responseHeaders.set("Access-Control-Allow-Origin", origin || "*");
     responseHeaders.set("Access-Control-Allow-Credentials", "true");
+    responseHeaders.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    responseHeaders.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-KEY, Cookie");
     
     // Pour les images et fichiers binaires
     const resContentType = res.headers.get("content-type") || "";
@@ -123,8 +139,12 @@ async function handleProxyRequest(
     });
 
   } catch (error) {
+    console.error(`[PROXY] Fetch error:`, error);
     return NextResponse.json(
-      { error: "Erreur de connexion au backend" },
+      { 
+        error: "Erreur de connexion au backend",
+        details: error instanceof Error ? error.message : String(error)
+      },
       { status: 500 }
     );
   }
@@ -157,4 +177,20 @@ export async function DELETE(
   context: { params: Promise<{ path: string[] }> }
 ) {
   return handleProxyRequest(req, context, "DELETE");
+}
+
+export async function OPTIONS(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  // Handler pour les pré-vols CORS
+  return new NextResponse(null, {
+    status: 200,
+    headers: {
+      'Access-Control-Allow-Origin': req.headers.get('origin') || '*',
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-KEY, Cookie',
+    },
+  });
 }

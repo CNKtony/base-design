@@ -53,7 +53,7 @@ export function WSClientProvider({
 
   const connect = useCallback(async () => {
     try {
-      const res = await fetch(`/api/proxyw/api/ws-url`, {
+      const res = await fetch(`/api/proxy/api/ws-url`, {
         credentials: "include",
       });
 
