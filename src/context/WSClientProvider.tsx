@@ -1,3 +1,4 @@
+// word/src/context/WSClientProvider.tsx
 "use client";
 
 import React, {
@@ -31,15 +32,30 @@ export function WSClientProvider({
 }) {
   const wsRef = useRef<WebSocket | null>(null);
   const listenersRef = useRef<Set<MessageListener>>(new Set());
-  const reconnectTryRef = useRef(0);
-  const shouldReconnectRef = useRef(true);
+
   const mountedRef = useRef(true);
+  const shouldReconnectRef = useRef(true);
+  const reconnectTryRef = useRef(0);
+  const isAuthorizedRef = useRef<boolean | null>(null); // 🔑 clé du système
 
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState<WSMessageEvent | null>(null);
 
+  // ✅ CHECK AUTH — UNE SEULE FOIS
+  const checkAuth = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch(
+        `/api/proxy/api/clients/auth/me?slug=${slug}`,
+        { credentials: "include" }
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, [slug]);
+
   const forceCloseUnauthorized = useCallback(() => {
-    console.warn("[WSClientProvider] ❌ Unauthorized (401) — closing socket");
+    console.warn("[WS] ❌ Unauthorized — stop reconnect");
     shouldReconnectRef.current = false;
 
     if (wsRef.current) {
@@ -51,48 +67,35 @@ export function WSClientProvider({
     setIsConnected(false);
   }, []);
 
-// WSClientProvider.jsx - AJOUTER LES COOKIES
-const connect = useCallback(async () => {
-  try {
-    const res = await fetch(`/api/proxy/api/ws-url`, {
-      credentials: "include",
-    });
-
-    if (!res.ok) {
-      throw new Error("Failed to fetch ws-url");
+  const connect = useCallback(async () => {
+    if (isAuthorizedRef.current === false) {
+      return;
     }
 
-    const { wsBase } = await res.json();
-    
-    // 🔥 AJOUTER LES COOKIES AUX WEBSOCKETS
-    const cookies = document.cookie;
-    const url = `${wsBase}/ws/client`;
-    
-    // Si on a des cookies, les ajouter à l'URL
-    const wsUrl = cookies ? `${url}?${new URLSearchParams({ 
-      // Vous pourriez avoir besoin de passer un token spécifique
-      // Exemple: token: getTokenFromCookies()
-    }).toString()}` : url;
+    try {
+      const res = await fetch(`/api/proxy/api/ws-url`, {
+        credentials: "include",
+      });
 
-    console.log("[WSClientProvider] Connecting to:", wsUrl);
+      if (!res.ok) throw new Error("ws-url failed");
 
-    if (!mountedRef.current) return;
+      const { wsBase } = await res.json();
+      const ws = new WebSocket(`${wsBase}/ws/client`);
 
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-    
-    // ... reste du code
+      if (!mountedRef.current) return;
+
+      wsRef.current = ws;
 
       ws.onopen = () => {
         reconnectTryRef.current = 0;
         setIsConnected(true);
-        console.log("[WSClientProvider] ✅ connected:", slug);
+        console.log("[WS] ✅ connected:", slug);
       };
 
       ws.onmessage = (ev) => {
         setLastMessage(ev);
 
-        // 🔐 Interception 401 backend
+        // 🔐 backend unauthorized signal
         try {
           const data = JSON.parse(ev.data);
           if (data?.code === 401 || data?.type === "unauthorized") {
@@ -100,37 +103,26 @@ const connect = useCallback(async () => {
             return;
           }
         } catch {
-          // message non-JSON → normal
+          // non JSON → ok
         }
 
-        listenersRef.current.forEach((fn) => {
-          try {
-            fn(ev);
-          } catch (err) {
-            console.error("[WSClientProvider] listener error", err);
-          }
-        });
+        listenersRef.current.forEach((fn) => fn(ev));
       };
 
       ws.onclose = (ev) => {
         wsRef.current = null;
         setIsConnected(false);
 
-        console.log("[WSClientProvider] closed:", ev.code, ev.reason);
+        if (!shouldReconnectRef.current || !mountedRef.current) return;
 
-        // ❌ pas de reconnexion si 401
-        if (!shouldReconnectRef.current) return;
-
-        if (mountedRef.current) {
-          scheduleReconnect();
-        }
+        scheduleReconnect();
       };
 
       ws.onerror = (err) => {
-        console.error("[WSClientProvider] WebSocket error", err);
+        console.error("[WS] error", err);
       };
     } catch (err) {
-      console.error("[WSClientProvider] init error", err);
+      console.error("[WS] init error", err);
       if (mountedRef.current && shouldReconnectRef.current) {
         scheduleReconnect();
       }
@@ -142,9 +134,7 @@ const connect = useCallback(async () => {
     const attempt = reconnectTryRef.current;
     const delay = Math.min(30_000, 1000 * 2 ** (attempt - 1));
 
-    console.log(
-      `[WSClientProvider] 🔄 reconnect #${attempt} in ${delay}ms`
-    );
+    console.log(`[WS] 🔄 reconnect #${attempt} in ${delay}ms`);
 
     setTimeout(() => {
       if (mountedRef.current && shouldReconnectRef.current) {
@@ -153,12 +143,23 @@ const connect = useCallback(async () => {
     }, delay);
   }, [connect]);
 
+  // 🚀 MOUNT = CHECK AUTH UNE FOIS
   useEffect(() => {
     mountedRef.current = true;
     shouldReconnectRef.current = true;
     reconnectTryRef.current = 0;
 
-    connect();
+    (async () => {
+      const ok = await checkAuth();
+      isAuthorizedRef.current = ok;
+
+      if (!ok) {
+        console.log("[WS] 🚫 not authenticated — no socket");
+        return;
+      }
+
+      connect();
+    })();
 
     return () => {
       mountedRef.current = false;
@@ -171,7 +172,7 @@ const connect = useCallback(async () => {
 
       wsRef.current = null;
     };
-  }, [connect]);
+  }, [checkAuth, connect]);
 
   const send = useCallback((data: string | Record<string, unknown>) => {
     const ws = wsRef.current;

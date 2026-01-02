@@ -1,7 +1,9 @@
 // src/app/api/proxy/[...path]/route.ts - VERSION AMÉLIORÉE
 import { NextRequest, NextResponse } from "next/server";
 
-// Fonction pour copier les headers proprement
+/**
+ * Copier proprement tous les headers
+ */
 function copyHeaders(source: Headers): Headers {
   const target = new Headers();
   for (const [key, value] of source.entries()) {
@@ -10,187 +12,176 @@ function copyHeaders(source: Headers): Headers {
   return target;
 }
 
-// Fonction principale AMÉLIORÉE
+/**
+ * Proxy handler principal
+ */
 async function handleProxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
   method: string
 ) {
   const { path } = await context.params;
-  
-  // 🔥 NOUVEAU : Détecter si on doit utiliser API_URLW
-  const isWSEndpoint = path[path.length - 1] === "ws-url";
-  const API_URL = isWSEndpoint 
-    ? process.env.API_URLW  // Pour /api/ws-url, utiliser le backend core
-    : process.env.API_URL;  // Pour les autres endpoints, utiliser le relay
-  
+
+  const API_URL = process.env.API_URL;
   const API_KEY = process.env.API_KEY;
 
   if (!API_URL) {
     return NextResponse.json(
-      { 
-        error: "Configuration serveur manquante",
-        details: isWSEndpoint ? "API_URLW non configuré" : "API_URL non configuré"
-      },
+      { error: "API_URL non configuré" },
       { status: 500 }
     );
   }
 
-  console.log(`[PROXY] Using ${isWSEndpoint ? 'API_URLW' : 'API_URL'}:`, API_URL);
-  console.log(`[PROXY] Path:`, path.join('/'));
-
-  // 🔥 CORRECTION : Construire l'URL avec query params
   const backendPath = "/" + path.join("/");
-  
-  // Construire l'URL complète avec query params
   const url = new URL(backendPath, API_URL);
-  
-  // 🔥 CRITIQUE : Transmettre les query params au backend
-  const searchParams = req.nextUrl.searchParams;
-  
-  if (searchParams.toString()) {
-    url.search = searchParams.toString();
+
+  // ✅ transmettre query params
+  if (req.nextUrl.search) {
+    url.search = req.nextUrl.search;
   }
 
   const targetUrl = url.toString();
-  console.log(`[PROXY] Target URL:`, targetUrl);
 
   try {
-    // Récupérer le corps pour les méthodes qui en ont besoin
+    // ---------- BODY ----------
     let body: BodyInit | undefined;
-    const contentType = req.headers.get("content-type");
-    
     if (method !== "GET" && method !== "HEAD") {
-      if (contentType?.includes("application/json")) {
+      const contentType = req.headers.get("content-type") || "";
+
+      if (contentType.includes("application/json")) {
         body = await req.text();
-      } else if (contentType?.includes("multipart/form-data")) {
+      } else if (contentType.includes("multipart/form-data")) {
         body = await req.formData();
-      } else if (contentType?.includes("application/x-www-form-urlencoded")) {
+      } else if (contentType.includes("application/x-www-form-urlencoded")) {
         body = await req.text();
       } else {
-        body = await req.blob();
+        body = await req.arrayBuffer();
       }
     }
 
-    // Headers pour le backend
-    const backendHeaders: Record<string, string> = {
+    // ---------- HEADERS ----------
+    const headers: HeadersInit = {
       ...(API_KEY && { "X-API-KEY": API_KEY }),
 
-      // Headers originaux
-      ...(req.headers.get("origin") && {"x-frontend-origin": req.headers.get("origin")!}),
-      ...(req.headers.get("host") && {"x-frontend-host": req.headers.get("host")!}),
-      ...(req.headers.get("Accept") && { "Accept": req.headers.get("Accept")! }),
-      ...(req.headers.get("Content-Type") && { "Content-Type": req.headers.get("Content-Type")! }),
-      ...(req.headers.get("Authorization") && { "Authorization": req.headers.get("Authorization")! }),
-      
-      // 🔥 CRITIQUE : Transmettre les cookies du navigateur au backend
-      ...(req.headers.get("Cookie") && { "Cookie": req.headers.get("Cookie")! }),
+      // Infos frontend (utile backend / logs)
+      ...(req.headers.get("origin") && {
+        "x-frontend-origin": req.headers.get("origin")!,
+      }),
+      ...(req.headers.get("host") && {
+        "x-frontend-host": req.headers.get("host")!,
+      }),
+
+      // Headers standards
+      ...(req.headers.get("accept") && {
+        Accept: req.headers.get("accept")!,
+      }),
+      ...(req.headers.get("authorization") && {
+        Authorization: req.headers.get("authorization")!,
+      }),
+      ...(req.headers.get("content-type") && {
+        "Content-Type": req.headers.get("content-type")!,
+      }),
+
+      // 🔥 indispensable pour auth cookie
+      ...(req.headers.get("cookie") && {
+        Cookie: req.headers.get("cookie")!,
+      }),
     };
 
-    // Options de fetch
-    const fetchOptions: RequestInit = {
+    const res = await fetch(targetUrl, {
       method,
-      headers: backendHeaders,
-      ...(body && { body }),
-    };
+      headers,
+      body,
+      redirect: "manual",
+    });
 
-    const res = await fetch(targetUrl, fetchOptions);
-    console.log(`[PROXY] Backend response:`, res.status, res.statusText);
-
-    // Traiter la réponse
-    if (!res.ok) {
-      const errorText = await res.text();
-      console.error(`[PROXY] Backend error:`, errorText);
-      
-      return new NextResponse(errorText || "Erreur backend", {
-        status: res.status,
-        headers: copyHeaders(res.headers),
-      });
-    }
-
-    // 🔥 CRITIQUE : Copier TOUS les headers du backend
+    // ---------- HEADERS RESPONSE ----------
     const responseHeaders = copyHeaders(res.headers);
-    
-    // ✅ CORRECTION : Ajouter les headers CORS nécessaires
-    const origin = req.headers.get("origin");
-    responseHeaders.set("Access-Control-Allow-Origin", origin || "*");
+
+    // CORS (utile même si même-origin en dev)
+    const origin = req.headers.get("origin") || "*";
+    responseHeaders.set("Access-Control-Allow-Origin", origin);
     responseHeaders.set("Access-Control-Allow-Credentials", "true");
-    responseHeaders.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-    responseHeaders.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-KEY, Cookie");
-    
-    // Pour les images et fichiers binaires
-    const resContentType = res.headers.get("content-type") || "";
-    if (resContentType.includes("image/") || 
-        resContentType.includes("application/octet-stream")) {
-      
-      const data = await res.arrayBuffer();
-      return new NextResponse(data, {
+    responseHeaders.set(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-API-KEY, Cookie"
+    );
+    responseHeaders.set(
+      "Access-Control-Allow-Methods",
+      "GET, POST, PUT, DELETE, OPTIONS"
+    );
+
+    // ---------- STREAM / BINARY ----------
+    const contentType = res.headers.get("content-type") || "";
+
+    if (
+      contentType.startsWith("image/") ||
+      contentType === "application/octet-stream"
+    ) {
+      const buffer = await res.arrayBuffer();
+      return new NextResponse(buffer, {
         status: res.status,
         headers: responseHeaders,
       });
     }
 
-    // Pour tout le reste (JSON, text, etc.)
-    const data = await res.text(); 
-    
-    return new NextResponse(data, {
+    // ---------- TEXTE / JSON ----------
+    const text = await res.text();
+    return new NextResponse(text, {
       status: res.status,
       headers: responseHeaders,
     });
-
-  } catch (error) {
-    console.error(`[PROXY] Fetch error:`, error);
+  } catch (err) {
+    console.error("[PROXY] error:", err);
     return NextResponse.json(
-      { 
-        error: "Erreur de connexion au backend",
-        details: error instanceof Error ? error.message : String(error)
+      {
+        error: "Erreur proxy backend",
+        details: err instanceof Error ? err.message : String(err),
       },
       { status: 500 }
     );
   }
 }
 
-// Export handlers
-export async function GET(
+// ---------- EXPORT METHODS ----------
+
+export function GET(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
   return handleProxyRequest(req, context, "GET");
 }
 
-export async function POST(
+export function POST(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
   return handleProxyRequest(req, context, "POST");
 }
 
-export async function PUT(
+export function PUT(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
   return handleProxyRequest(req, context, "PUT");
 }
 
-export async function DELETE(
+export function DELETE(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
   return handleProxyRequest(req, context, "DELETE");
 }
 
-export async function OPTIONS(
-  req: NextRequest,
-  context: { params: Promise<{ path: string[] }> }
-) {
-  // Handler pour les pré-vols CORS
+export function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 200,
     headers: {
-      'Access-Control-Allow-Origin': req.headers.get('origin') || '*',
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-KEY, Cookie',
+      "Access-Control-Allow-Origin": req.headers.get("origin") || "*",
+      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers":
+        "Content-Type, Authorization, X-API-KEY, Cookie",
     },
   });
 }

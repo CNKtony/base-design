@@ -15,8 +15,8 @@ const nextConfig: NextConfig = {
   return [
     // 🔥 API CLIENT (AUTH + DATA)
     {
-      source: "/media/:path*",
-      destination: `${process.env.API_URL}/media/:path*`,
+      source: "/static/:path*",
+      destination: `${process.env.API_URL}/static/:path*`,
     },
   ];
 }
