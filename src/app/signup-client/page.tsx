@@ -2,13 +2,13 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 export default function SignupClient() {
   const router = useRouter();
-  const { slug } = useParams() as { slug: string };
+  const slug = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -78,7 +78,7 @@ export default function SignupClient() {
       const data = await res.json();
 
       if (res.ok) {
-        router.replace(`/boutique/${slug}`);
+        router.replace(`/`);
       } else {
         setError(data.detail || "Erreur d'inscription.");
       }
@@ -100,7 +100,7 @@ export default function SignupClient() {
 
       {/* Retour */}
       <button
-        onClick={() => router.push(`/boutique/${slug}`)}
+        onClick={() => router.push(`/`)}
         className="absolute top-6 left-6 flex items-center text-gray-700 dark:text-gray-300 hover:text-indigo-600 transition"
       >
         <ArrowLeft className="w-5 h-5 mr-1" />
@@ -184,7 +184,7 @@ export default function SignupClient() {
           <p className="text-sm text-gray-600 dark:text-gray-400 text-center mt-4">
             Déjà inscrit ?{" "}
             <Link
-              href={`/boutique/${slug}/login-client`}
+              href={`/login-client`}
               className="text-indigo-600 hover:underline"
             >
               Connecte-toi

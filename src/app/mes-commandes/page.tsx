@@ -1,8 +1,8 @@
 // src/app/mes-commandes/[slug]/page.tsx
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useWSClient } from "@/context/WSClientProvider";
 
@@ -17,7 +17,7 @@ type Cmd = {
 };
 
 export default function ClientMesCommandes() {
-  const { slug } = useParams() as { slug: string };
+  const slug = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
   const [cmds, setCmds] = useState<Cmd[]>([]);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const { addMessageListener  } = useWSClient();
@@ -51,7 +51,7 @@ export default function ClientMesCommandes() {
       const me = await fetch(`/api/proxy/api/clients/auth/me?slug=${slug}`, {
         credentials: "include",
       });
-      if (!me.ok) return router.push(`/boutique/${slug}/login-client`);
+      if (!me.ok) return router.push(`/login-client`);
 
       // ✅ Charger commandes client
       const commandesRes = await fetch(`/api/proxy/api/commandes/${slug}/me`, {
@@ -85,7 +85,7 @@ export default function ClientMesCommandes() {
         </h1>
         <Button
           variant="outline"
-          onClick={() => router.push(`/boutique/${slug}`)}
+          onClick={() => router.push(`/`)}
         >
           Retour à la boutique
         </Button>

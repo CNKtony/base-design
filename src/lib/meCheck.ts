@@ -1,12 +1,12 @@
 // src/lib/meCheck.ts
 import { useEffect } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 
 
 
 export function useCAMAuthCheck() {
   const router = useRouter();
-  const { slug } = useParams() as { slug: string };
+  const slug = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
 
   useEffect(() => {
     const check = async () => {
@@ -15,14 +15,14 @@ export function useCAMAuthCheck() {
           credentials: "include",
         });
 
-        if (!me.ok) return router.push(`/boutique/${slug}/login-client`);
+        if (!me.ok) return router.push(`/login-client`);
 
         const user = await me.json();
         if (user.slug !== slug) {
-          router.push(`/boutique/${slug}/login-client`);
+          router.push(`/login-client`);
         }
       } catch {
-        router.push(`/boutique/${slug}/login-client`);
+        router.push(`/login-client`);
       }
     };
     check();

@@ -1,8 +1,8 @@
-// src/app/api/proxy/[...path]/route.ts - VERSION AMÉLIORÉE
+// src/app/api/proxy/[...path]/route.ts
 import { NextRequest, NextResponse } from "next/server";
 
 /**
- * Copier proprement tous les headers
+ * Copier proprement tous les headers de réponse
  */
 function copyHeaders(source: Headers): Headers {
   const target = new Headers();
@@ -12,9 +12,6 @@ function copyHeaders(source: Headers): Headers {
   return target;
 }
 
-/**
- * Proxy handler principal
- */
 async function handleProxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
@@ -35,102 +32,118 @@ async function handleProxyRequest(
   const backendPath = "/" + path.join("/");
   const url = new URL(backendPath, API_URL);
 
-  // ✅ transmettre query params
   if (req.nextUrl.search) {
     url.search = req.nextUrl.search;
   }
 
-  const targetUrl = url.toString();
+  // =====================
+  // BODY (STRICT)
+  // =====================
+  let body: BodyInit | undefined = undefined;
+
+  if (["POST", "PUT", "PATCH"].includes(method)) {
+    const contentType = req.headers.get("content-type") || "";
+
+    if (contentType.includes("application/json")) {
+      body = await req.text();
+    } else if (contentType.includes("multipart/form-data")) {
+      body = await req.formData();
+    } else if (contentType.includes("application/x-www-form-urlencoded")) {
+      body = await req.text();
+    } else {
+      body = await req.arrayBuffer();
+    }
+  }
+
+  // =====================
+  // HEADERS (SAFE)
+  // =====================
+  const headers: HeadersInit = {
+    ...(API_KEY && { "X-API-KEY": API_KEY }),
+
+    ...(req.headers.get("authorization") && {
+      Authorization: req.headers.get("authorization")!,
+    }),
+
+    ...(req.headers.get("cookie") && {
+      Cookie: req.headers.get("cookie")!,
+    }),
+
+    ...(req.headers.get("accept") && {
+      Accept: req.headers.get("accept")!,
+    }),
+
+    ...(req.headers.get("origin") && {
+      "x-frontend-origin": req.headers.get("origin")!,
+    }),
+
+    ...(req.headers.get("host") && {
+      "x-frontend-host": req.headers.get("host")!,
+    }),
+  };
+
+  // ⚠️ NE PAS forcer Content-Type pour multipart
+  const contentType = req.headers.get("content-type");
+  if (
+    contentType &&
+    !contentType.includes("multipart/form-data")
+  ) {
+    headers["Content-Type"] = contentType;
+  }
 
   try {
-    // ---------- BODY ----------
-    let body: BodyInit | undefined;
-    if (method !== "GET" && method !== "HEAD") {
-      const contentType = req.headers.get("content-type") || "";
-
-      if (contentType.includes("application/json")) {
-        body = await req.text();
-      } else if (contentType.includes("multipart/form-data")) {
-        body = await req.formData();
-      } else if (contentType.includes("application/x-www-form-urlencoded")) {
-        body = await req.text();
-      } else {
-        body = await req.arrayBuffer();
-      }
-    }
-
-    // ---------- HEADERS ----------
-    const headers: HeadersInit = {
-      ...(API_KEY && { "X-API-KEY": API_KEY }),
-
-      // Infos frontend (utile backend / logs)
-      ...(req.headers.get("origin") && {
-        "x-frontend-origin": req.headers.get("origin")!,
-      }),
-      ...(req.headers.get("host") && {
-        "x-frontend-host": req.headers.get("host")!,
-      }),
-
-      // Headers standards
-      ...(req.headers.get("accept") && {
-        Accept: req.headers.get("accept")!,
-      }),
-      ...(req.headers.get("authorization") && {
-        Authorization: req.headers.get("authorization")!,
-      }),
-      ...(req.headers.get("content-type") && {
-        "Content-Type": req.headers.get("content-type")!,
-      }),
-
-      // 🔥 indispensable pour auth cookie
-      ...(req.headers.get("cookie") && {
-        Cookie: req.headers.get("cookie")!,
-      }),
-    };
-
-    const res = await fetch(targetUrl, {
+    const res = await fetch(url.toString(), {
       method,
       headers,
       body,
       redirect: "manual",
     });
 
-    // ---------- HEADERS RESPONSE ----------
+    // =====================
+    // RESPONSE HEADERS
+    // =====================
     const responseHeaders = copyHeaders(res.headers);
 
-    // CORS (utile même si même-origin en dev)
     const origin = req.headers.get("origin") || "*";
     responseHeaders.set("Access-Control-Allow-Origin", origin);
     responseHeaders.set("Access-Control-Allow-Credentials", "true");
     responseHeaders.set(
       "Access-Control-Allow-Headers",
-      "Content-Type, Authorization, X-API-KEY, Cookie"
+      "Content-Type, Authorization, Cookie"
     );
     responseHeaders.set(
       "Access-Control-Allow-Methods",
       "GET, POST, PUT, DELETE, OPTIONS"
     );
-
-    // ---------- STREAM / BINARY ----------
-    const contentType = res.headers.get("content-type") || "";
+    if (res.status === 204) {
+      return new NextResponse(null, {
+        status: 204,
+        headers: responseHeaders,
+      });
+    }
+    // =====================
+    // BINARY / STREAM
+    // =====================
+    const resContentType = res.headers.get("content-type") || "";
 
     if (
-      contentType.startsWith("image/") ||
-      contentType === "application/octet-stream"
+      resContentType.startsWith("image/") ||
+      resContentType === "application/octet-stream"
     ) {
-      const buffer = await res.arrayBuffer();
-      return new NextResponse(buffer, {
+      return new NextResponse(await res.arrayBuffer(), {
         status: res.status,
         headers: responseHeaders,
       });
     }
 
-    // ---------- TEXTE / JSON ----------
-    const text = await res.text();
-    return new NextResponse(text, {
+    // =====================
+    // TEXT / JSON
+    // =====================
+    return new NextResponse(await res.text(), {
       status: res.status,
       headers: responseHeaders,
     });
+
   } catch (err) {
     console.error("[PROXY] error:", err);
     return NextResponse.json(
@@ -143,7 +156,13 @@ async function handleProxyRequest(
   }
 }
 
-// ---------- EXPORT METHODS ----------
+// =====================
+// EXPORTS
+// =====================
+
+// =====================
+// EXPORTS (NEXT.JS SAFE)
+// =====================
 
 export function GET(
   req: NextRequest,
@@ -172,6 +191,7 @@ export function DELETE(
 ) {
   return handleProxyRequest(req, context, "DELETE");
 }
+
 
 export function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {

@@ -2,13 +2,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-
+const slug = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
 export default function LoginClient() {
   const router = useRouter();
-  const { slug } = useParams() as { slug: string };
 
   // Form state
   const [email, setEmail] = useState("");
@@ -75,7 +74,7 @@ export default function LoginClient() {
       if (res.ok) {
         localStorage.removeItem("client_login_attempts");
         localStorage.removeItem("client_login_cooldown");
-        router.replace(`/boutique/${slug}`);
+        router.replace(`/`);
       } else {
         setError(data.detail || "Échec de connexion");
 
@@ -100,7 +99,7 @@ export default function LoginClient() {
     <div className="flex items-center justify-center min-h-screen bg-gray-100 dark:bg-gray-900 px-4 relative">
 
       <button
-        onClick={() => router.push(`/boutique/${slug}`)}
+        onClick={() => router.push(`/`)}
         className="absolute top-6 left-6 flex items-center text-gray-700 dark:text-gray-300 hover:text-indigo-600 transition"
       >
         <ArrowLeft className="w-5 h-5 mr-1" />
@@ -153,7 +152,7 @@ export default function LoginClient() {
         <p className="text-sm text-gray-600 dark:text-gray-400 text-center mt-4">
           Pas encore de compte ?{" "}
           <Link
-            href={`/boutique/${slug}/signup-client`}
+            href={`/signup-client`}
             className="text-indigo-600 hover:underline"
           >
             Inscris-toi

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import { useParams } from "next/navigation";
 
 interface BoutiqueData {
   nom_boutique: string;
@@ -9,22 +8,24 @@ interface BoutiqueData {
   logo_url?: string;
 }
 
+const SLUG = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
+
 export default function HeadManager() {
-  const params = useParams() as { slug?: string };
-
   useEffect(() => {
-    if (!params?.slug) return;
+    if (!SLUG) {
+      console.error("NEXT_PUBLIC_BOUTIQUE_SLUG manquant");
+      return;
+    }
 
-    // 🔹 Charger les données de la boutique depuis ton vrai backend
-    fetch(`/api/proxy/api/public/boutique/${params.slug}`)
+    fetch(`/api/proxy/api/public/boutique/${SLUG}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: BoutiqueData | null) => {
         if (!data) return;
 
-        // 🧭 Mise à jour du titre
+        /* -------- TITLE -------- */
         document.title = data.nom_boutique;
 
-        // 🧩 Logo & meta
+        /* -------- META / ICONS -------- */
         if (data.logo_url) {
           updateOrCreateLink("icon", data.logo_url);
           updateOrCreateLink("apple-touch-icon", data.logo_url);
@@ -34,14 +35,19 @@ export default function HeadManager() {
 
         if (data.slogan) {
           updateOrCreateMeta("description", data.slogan);
+          updateOrCreateMeta("og:description", data.slogan);
+          updateOrCreateMeta("twitter:description", data.slogan);
         }
 
-        // ⚡ Génération dynamique du manifest.json à partir des données backend
+        updateOrCreateMeta("og:title", data.nom_boutique);
+        updateOrCreateMeta("twitter:title", data.nom_boutique);
+
+        /* -------- MANIFEST DYNAMIQUE -------- */
         const manifest = {
           name: data.nom_boutique,
           short_name: data.nom_boutique,
           description: data.slogan || "",
-          start_url: `/boutique/${params.slug}`,
+          start_url: "/",
           display: "standalone",
           background_color: "#ffffff",
           theme_color: "#ffffff",
@@ -56,44 +62,51 @@ export default function HeadManager() {
             : [],
         };
 
-        // ✅ Création d’un blob et injection du manifest dans le <head>
         const manifestBlob = new Blob([JSON.stringify(manifest)], {
           type: "application/manifest+json",
         });
+
         const manifestURL = URL.createObjectURL(manifestBlob);
 
-        let manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+        let manifestLink =
+          document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+
         if (!manifestLink) {
-          manifestLink = document.createElement("link") as HTMLLinkElement;
+          manifestLink = document.createElement("link");
           manifestLink.rel = "manifest";
           document.head.appendChild(manifestLink);
         }
+
         manifestLink.href = manifestURL;
-      });
-  }, [params?.slug]);
-
-  const updateOrCreateLink = (rel: string, href: string) => {
-    let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
-    if (!link) {
-      link = document.createElement("link") as HTMLLinkElement;
-      link.rel = rel;
-      document.head.appendChild(link);
-    }
-    link.href = href;
-  };
-
-  const updateOrCreateMeta = (name: string, content: string) => {
-    let meta = document.querySelector<HTMLMetaElement>(
-      `meta[property="${name}"], meta[name="${name}"]`
-    );
-    if (!meta) {
-      meta = document.createElement("meta") as HTMLMetaElement;
-      if (name.startsWith("og:")) meta.setAttribute("property", name);
-      else meta.setAttribute("name", name);
-      document.head.appendChild(meta);
-    }
-    meta.content = content;
-  };
+      })
+      .catch((e) => console.error("HeadManager error:", e));
+  }, []);
 
   return null;
+}
+
+/* ---------------- HELPERS ---------------- */
+function updateOrCreateLink(rel: string, href: string) {
+  let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = rel;
+    document.head.appendChild(link);
+  }
+  link.href = href;
+}
+
+function updateOrCreateMeta(name: string, content: string) {
+  let meta = document.querySelector<HTMLMetaElement>(
+    `meta[property="${name}"], meta[name="${name}"]`
+  );
+
+  if (!meta) {
+    meta = document.createElement("meta");
+    if (name.startsWith("og:")) meta.setAttribute("property", name);
+    else meta.setAttribute("name", name);
+    document.head.appendChild(meta);
+  }
+
+  meta.content = content;
 }

@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Mic, Pause, Send, X } from "lucide-react";
 import { useWSClient } from "@/context/WSClientProvider";
@@ -17,7 +17,7 @@ interface Message {
 }
 
 export default function ContactPage() {
-  const { slug } = useParams() as { slug: string };
+  const slug = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -63,7 +63,7 @@ export default function ContactPage() {
           credentials: "include" 
         });
         if (!me.ok) {
-          router.push(`/boutique/${slug}/login-client`);
+          router.push(`/login-client`);
           return;
         }
 
@@ -301,7 +301,7 @@ export default function ContactPage() {
       {/* HEADER */}
       <div className="flex items-center gap-3 p-4 border-b border-gray-200 bg-white sticky top-0 z-20 shadow-sm">
         <button 
-          onClick={() => router.push(`/boutique/${slug}`)}
+          onClick={() => router.push(`/`)}
           className="p-1 hover:bg-gray-100 rounded-full transition-colors"
         >
           <ArrowLeft className="w-5 h-5 text-gray-700" />
