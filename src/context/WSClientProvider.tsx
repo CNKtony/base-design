@@ -82,7 +82,7 @@ export function WSClientProvider({
     if (!SLUG || isAuthorizedRef.current === false) return;
 
     try {
-      const res = await fetch(`/api/proxy/api/ws-url`, {
+      const res = await fetch(`/api/proxy/api/ws-url/client`, {
         credentials: "include",
       });
 
