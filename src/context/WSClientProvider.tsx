@@ -88,8 +88,8 @@ export function WSClientProvider({
 
       if (!res.ok) throw new Error("ws-url failed");
 
-      const { wsBase } = await res.json();
-      const ws = new WebSocket(`${wsBase}/ws/client`);
+      const { wsBase, wsToken } = await res.json();
+      const ws = new WebSocket(`${wsBase}/ws/client?token=${wsToken}`);
 
       if (!mountedRef.current) return;
 
