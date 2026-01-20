@@ -8,7 +8,7 @@ import { useWSClient } from "@/context/WSClientProvider";
 
 type Cmd = {
   id: number;
-  produit: string;
+  produit_nom: string;
   quantite: number;
   montant: number;
   devise: string;
@@ -98,7 +98,7 @@ useEffect(() => {
             >
               <div className="flex justify-between items-center mb-2">
                 <h2 className="font-semibold text-lg text-gray-900 dark:text-white">
-                  {c.produit}
+                  {c.produit_nom}
                 </h2>
                 <span className="text-sm text-gray-500 dark:text-gray-400">
                   {new Date(c.date).toLocaleString()}
