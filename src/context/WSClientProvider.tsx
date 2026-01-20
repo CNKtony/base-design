@@ -9,16 +9,16 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import { WSEvent } from "@/lib/ws/types";
+import { safeParseWSEvent } from "@/lib/ws/utils";
 
-type WSMessageEvent = MessageEvent;
-type MessageListener = (evt: WSMessageEvent) => void;
+type MessageListener = (evt: WSEvent) => void;
 
 type WSContextValue = {
   ws: WebSocket | null;
   isConnected: boolean;
   send: (data: string | Record<string, unknown>) => void;
   addMessageListener: (fn: MessageListener) => () => void;
-  lastMessage: WSMessageEvent | null;
 };
 
 const WSContext = createContext<WSContextValue | undefined>(undefined);
@@ -39,10 +39,11 @@ export function WSClientProvider({
   const isAuthorizedRef = useRef<boolean | null>(null);
 
   const [isConnected, setIsConnected] = useState(false);
-  const [lastMessage, setLastMessage] = useState<WSMessageEvent | null>(null);
 
-  /* -------- AUTH CHECK (ONCE) -------- */
+  /* ───────── AUTH CHECK (ONCE) ───────── */
   const checkAuth = useCallback(async (): Promise<boolean> => {
+    if (!SLUG) return false;
+
     try {
       const res = await fetch(
         `/api/proxy/api/clients/auth/me?slug=${SLUG}`,
@@ -54,7 +55,9 @@ export function WSClientProvider({
     }
   }, []);
 
+  /* ───────── FORCE CLOSE UNAUTHORIZED ───────── */
   const forceCloseUnauthorized = useCallback(() => {
+    console.warn("[WS] ❌ Unauthorized — stop reconnect");
     shouldReconnectRef.current = false;
 
     if (wsRef.current) {
@@ -66,10 +69,13 @@ export function WSClientProvider({
     setIsConnected(false);
   }, []);
 
+  /* ───────── RECONNECT STRATEGY ───────── */
   const scheduleReconnect = useCallback(() => {
     reconnectTryRef.current += 1;
     const attempt = reconnectTryRef.current;
     const delay = Math.min(30_000, 1000 * 2 ** (attempt - 1));
+
+    console.log(`[WS] 🔄 reconnect #${attempt} in ${delay}ms`);
 
     setTimeout(() => {
       if (mountedRef.current && shouldReconnectRef.current) {
@@ -78,6 +84,7 @@ export function WSClientProvider({
     }, delay);
   }, []);
 
+  /* ───────── CONNECT ───────── */
   const connect = useCallback(async () => {
     if (!SLUG || isAuthorizedRef.current === false) return;
 
@@ -98,40 +105,47 @@ export function WSClientProvider({
       ws.onopen = () => {
         reconnectTryRef.current = 0;
         setIsConnected(true);
+        console.log("[WS] ✅ connected:", SLUG);
       };
 
       ws.onmessage = (ev) => {
-        setLastMessage(ev);
+        const evt = safeParseWSEvent(ev.data);
+        if (!evt) return;
 
-        try {
-          const data = JSON.parse(ev.data);
-          if (data?.code === 401 || data?.type === "unauthorized") {
-            forceCloseUnauthorized();
-            return;
+        if (evt.type === "unauthorized") {
+          forceCloseUnauthorized();
+          return;
+        }
+
+        listenersRef.current.forEach((fn) => {
+          try {
+            fn(evt);
+          } catch (e) {
+            console.error("[WS] listener error", e);
           }
-        } catch {}
-
-        listenersRef.current.forEach((fn) => fn(ev));
+        });
       };
 
       ws.onclose = () => {
         wsRef.current = null;
         setIsConnected(false);
 
-        if (mountedRef.current && shouldReconnectRef.current) {
-          scheduleReconnect();
-        }
+        if (!mountedRef.current || !shouldReconnectRef.current) return;
+        scheduleReconnect();
       };
 
-      ws.onerror = () => {};
-    } catch {
+      ws.onerror = (err) => {
+        console.error("[WS] error", err);
+      };
+    } catch (err) {
+      console.error("[WS] init error", err);
       if (mountedRef.current && shouldReconnectRef.current) {
         scheduleReconnect();
       }
     }
   }, [forceCloseUnauthorized, scheduleReconnect]);
 
-  /* -------- LIFECYCLE -------- */
+  /* ───────── LIFECYCLE ───────── */
   useEffect(() => {
     mountedRef.current = true;
     shouldReconnectRef.current = true;
@@ -143,7 +157,12 @@ export function WSClientProvider({
       const ok = await checkAuth();
       isAuthorizedRef.current = ok;
 
-      if (ok) connect();
+      if (!ok) {
+        console.log("[WS] 🚫 not authenticated — no socket");
+        return;
+      }
+
+      connect();
     })();
 
     return () => {
@@ -159,7 +178,7 @@ export function WSClientProvider({
     };
   }, [checkAuth, connect]);
 
-  /* -------- API -------- */
+  /* ───────── API ───────── */
   const send = useCallback((data: string | Record<string, unknown>) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -179,7 +198,6 @@ export function WSClientProvider({
         isConnected,
         send,
         addMessageListener,
-        lastMessage,
       }}
     >
       {children}
@@ -187,6 +205,7 @@ export function WSClientProvider({
   );
 }
 
+/* ───────── HOOK ───────── */
 export function useWSClient() {
   const ctx = useContext(WSContext);
   if (!ctx) {
@@ -194,4 +213,3 @@ export function useWSClient() {
   }
   return ctx;
 }
-

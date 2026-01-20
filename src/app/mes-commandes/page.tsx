@@ -1,4 +1,4 @@
-// src/app/mes-commandes/[slug]/page.tsx
+// word/app/mes-commandes/page.tsx
 "use client";
 
 import { useEffect, useState } from "react";
@@ -24,23 +24,17 @@ export default function ClientMesCommandes() {
   const router = useRouter();
 
 
-  useEffect(() => {
-    // Écouter les mises à jour de commandes via WebSocket
-    const unsubscribe = addMessageListener((evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.type === "commande_update") {
-          setCmds((prev) =>
-            prev.map((c) => (c.id === msg.data.id ? msg.data : c))
-          );
-        }
-      } catch (error) {
-        console.error("Error parsing WebSocket message:", error);
-      }
-    });
+useEffect(() => {
+  return addMessageListener((evt) => {
+    if (evt.type !== "commande_update") return;
 
-    return unsubscribe;
-  }, [addMessageListener]);
+    const updated = evt.data as Cmd;
+
+    setCmds((prev) =>
+      prev.map((c) => (c.id === updated.id ? updated : c))
+    );
+  });
+}, [addMessageListener]);
 
   useEffect(() => {
     if (!slug) return;

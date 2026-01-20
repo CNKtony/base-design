@@ -1,16 +1,6 @@
 // src/app/api/proxy/[...path]/route.ts
 import { NextRequest, NextResponse } from "next/server";
 
-/**
- * Copier proprement tous les headers de réponse
- */
-function copyHeaders(source: Headers): Headers {
-  const target = new Headers();
-  for (const [key, value] of source.entries()) {
-    target.set(key, value);
-  }
-  return target;
-}
 
 async function handleProxyRequest(
   req: NextRequest,
@@ -102,7 +92,25 @@ async function handleProxyRequest(
     // =====================
     // RESPONSE HEADERS
     // =====================
-    const responseHeaders = copyHeaders(res.headers);
+    const responseHeaders = new Headers();
+
+// Copier tous les headers SAUF set-cookie
+for (const [key, value] of res.headers.entries()) {
+  if (key.toLowerCase() !== "set-cookie") {
+    responseHeaders.set(key, value);
+  }
+}
+
+// Réinjecter TOUS les cookies correctement
+const setCookies = res.headers.getSetCookie?.() 
+  || res.headers.get("set-cookie")?.split(/,(?=[^;]+=[^;]+)/);
+
+if (setCookies) {
+  for (const cookie of setCookies) {
+    responseHeaders.append("set-cookie", cookie);
+  }
+}
+
 
     const origin = req.headers.get("origin") || "*";
     responseHeaders.set("Access-Control-Allow-Origin", origin);
@@ -156,9 +164,6 @@ async function handleProxyRequest(
   }
 }
 
-// =====================
-// EXPORTS
-// =====================
 
 // =====================
 // EXPORTS (NEXT.JS SAFE)
@@ -185,6 +190,13 @@ export function PUT(
   return handleProxyRequest(req, context, "PUT");
 }
 
+export function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  return handleProxyRequest(req, context, "PATCH");
+}
+
 export function DELETE(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
@@ -192,14 +204,13 @@ export function DELETE(
   return handleProxyRequest(req, context, "DELETE");
 }
 
-
 export function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 200,
     headers: {
       "Access-Control-Allow-Origin": req.headers.get("origin") || "*",
       "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", // Updated to include PATCH
       "Access-Control-Allow-Headers":
         "Content-Type, Authorization, X-API-KEY, Cookie",
     },

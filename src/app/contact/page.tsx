@@ -1,4 +1,4 @@
-// src/app/contact/[slug]/page.tsx
+// word/app/contact/page.tsx
 "use client";
 
 import { useState, useEffect, useRef } from "react";
@@ -32,25 +32,20 @@ export default function ContactPage() {
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
 
-  const { addMessageListener, isConnected } = useWSClient();
+  const { addMessageListener } = useWSClient();
 
 
   useEffect(() => {
-    // Écouter les messages WebSocket
-    const unsubscribe = addMessageListener((evt) => {
-      try {
-        const data = JSON.parse(evt.data);
-        setMessages((prev) => {
-          const exists = prev.some((m) => m.id === data.id);
-          return exists ? prev : [...prev, data];
-        });
-      } catch (error) {
-        console.error("Error parsing WebSocket message:", error);
-      }
-    });
+  return addMessageListener((evt) => {
+    if (evt.type !== "new_message") return;
 
-    return unsubscribe;
-  }, [addMessageListener]);
+    const msg = evt.data as Message;
+
+    setMessages((prev) =>
+      prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+    );
+  });
+}, [addMessageListener]);
 
   // --- Chargement initial et WebSocket ---
   useEffect(() => {
