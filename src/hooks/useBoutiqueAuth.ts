@@ -37,7 +37,7 @@ export function useBoutiqueAuth() {
       }
     } catch {}
 
-    router.push(`/boutique/signup-client`);
+    router.push(`/signup-client`);
     return false;
   };
 

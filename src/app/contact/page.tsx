@@ -4,8 +4,10 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, Mic, Pause, Send, X } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useWSClient } from "@/context/WSClientProvider";
+import AudioChat from "@/components/chat/AudioChat";
+import AudioMessage from "@/components/chat/AudioMessage";
 
 type Role = "client" | "ia" | "admin";
 interface Message {
@@ -15,39 +17,39 @@ interface Message {
   created_at: string;
   audio_url?: string | null;
 }
+interface PendingMessage {
+  id: number;
+  content: string | null;
+  sender_role: "client";
+  audio_url?: string | null;
+  __pending: true;
+}
+
 
 export default function ContactPage() {
   const slug = process.env.NEXT_PUBLIC_BOUTIQUE_SLUG as string;
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
+  const [sending, setSending] = useState(false)
+  const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([])
+
   const [input, setInput] = useState("");
-  const [isRecording, setIsRecording] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [recordSeconds, setRecordSeconds] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
-
+  
   const { addMessageListener } = useWSClient();
 
-
+  // Écoute des messages WebSocket
   useEffect(() => {
-  return addMessageListener((evt) => {
-    if (evt.type !== "new_message") return;
+    return addMessageListener((evt) => {
+      if (evt.type !== "new_message") return;
+      const msg = evt.data as Message;
+      setMessages((prev) =>
+        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+      );
+    });
+  }, [addMessageListener]);
 
-    const msg = evt.data as Message;
-
-    setMessages((prev) =>
-      prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
-    );
-  });
-}, [addMessageListener]);
-
-  // --- Chargement initial et WebSocket ---
+  // Chargement initial et vérification auth
   useEffect(() => {
     let mounted = true;
 
@@ -79,149 +81,20 @@ export default function ContactPage() {
 
     return () => {
       mounted = false;
-      stopAndCleanupStream();
     };
   }, [slug, router]);
 
-  // --- Scroll automatique ---
+  // Scroll automatique
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // --- Ajustement automatique de la hauteur du textarea ---
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
-    }
-  }, [input]);
-
-  // --- Gestion du timer ---
-  const startTimer = () => {
-    setRecordSeconds(0);
-    timerRef.current = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);
-  };
-
-  const stopTimer = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  };
-
-  // --- Gestion de l'audio ---
-  const pickSupportedMime = () => {
-    const candidates = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mpeg"];
-    for (const c of candidates) if (MediaRecorder.isTypeSupported(c)) return c;
-    return "audio/webm";
-  };
-
-  const startRecording = async () => {
-    if (isRecording) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-        } 
-      });
-      streamRef.current = stream;
-      const mime = pickSupportedMime();
-      const mr = new MediaRecorder(stream, { mimeType: mime });
-      mediaRecorderRef.current = mr;
-      chunksRef.current = [];
-
-      mr.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          chunksRef.current.push(e.data);
-        }
-      };
-
-      mr.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: mime });
-        setPreviewUrl(URL.createObjectURL(blob));
-      };
-
-      mr.start(100);
-      setIsRecording(true);
-      startTimer();
-    } catch (error) {
-      console.error("Erreur enregistrement:", error);
-      alert("Impossible d'accéder au micro. Vérifiez les permissions.");
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      stopTimer();
-      setIsRecording(false);
-    }
-  };
-
-  const cancelRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-    }
-    stopTimer();
-    cleanupStream();
-    setPreviewUrl(null);
-    setRecordSeconds(0);
-    setIsRecording(false);
-  };
-
-  const cleanupStream = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => {
-        track.stop();
-      });
-      streamRef.current = null;
-    }
-  };
-
-  const stopAndCleanupStream = () => {
-    stopTimer();
-    cleanupStream();
-    setPreviewUrl(null);
-    setRecordSeconds(0);
-    setIsRecording(false);
-  };
-
-  const blobToFile = (blob: Blob) => {
-    const mime = blob.type || "audio/webm";
-    const ext = mime.includes("ogg") ? ".ogg" : mime.includes("mpeg") ? ".mp3" : ".webm";
-    return new File([blob], `voice${ext}`, { type: mime });
-  };
-
-  const uploadBlob = async (blob: Blob) => {
-    try {
-      const file = blobToFile(blob);
-      const form = new FormData();
-      form.append("file", file);
-      
-      const res = await fetch(`/api/proxy/api/messages/upload/audio`, {
-        method: "POST",
-        body: form,
-        credentials: "include",
-      });
-      
-      if (!res.ok) {
-        throw new Error(`Upload failed: ${res.status}`);
-      }
-      
-      const json = await res.json();
-      return json.url as string;
-    } catch (error) {
-      console.error("Erreur upload audio:", error);
-      return null;
-    }
-  };
-
-  const sendMessage = async (content: string | null, audioUrl: string | null) => {
+  // Fonction pour envoyer un message
+  const sendMessage = async (messageData: { content?: string; audio_url?: string }) => {
     try {
       const body = { 
-        content: content ?? "", 
-        audio_url: audioUrl ?? null 
+        content: messageData.content ?? "", 
+        audio_url: messageData.audio_url ?? null 
       };    
       const res = await fetch(`/api/proxy/api/messages/client/send`, {
         method: "POST",
@@ -234,61 +107,45 @@ export default function ContactPage() {
         throw new Error(`Send failed: ${res.status}`);
       }
       
-      return await res.json() as Message;
+      const newMsg = await res.json() as Message;
+      return newMsg;
     } catch (error) {
       console.error("Erreur envoi message:", error);
       return null;
     }
   };
 
-  const handleSend = async () => {
-    // Envoi audio
-    if (previewUrl && chunksRef.current.length > 0) {
-      const mime = pickSupportedMime();
-      const blob = new Blob(chunksRef.current, { type: mime });
-      
-      const uploadedUrl = await uploadBlob(blob);
-      if (!uploadedUrl) {
-        alert("Échec de l'upload audio");
-        return;
-      }
-      
-      const newMsg = await sendMessage("", uploadedUrl);
-      if (newMsg) {
-        // Ne pas ajouter directement au state - laisser le WebSocket gérer
-        setPreviewUrl(null);
-        cleanupStream();
-        setRecordSeconds(0);
-        chunksRef.current = [];
-      }
-      return;
-    }
+  // Handler pour envoyer un message (utilisé par AudioChat)
+const handleSendMessage = async (messageData: { content?: string; audio_url?: string }) => {
+  if (sending) return; // empêche les doubles clics
+  setSending(true);
 
-    // Envoi texte
-    if (!input.trim()) return;
-    
-    const newMsg = await sendMessage(input.trim(), null);
-    if (newMsg) {
-      // Ne pas ajouter directement au state - laisser le WebSocket gérer
-      setInput("");
-      // Reset la hauteur du textarea
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
-    }
+  // Création d'un message temporaire pour l'affichage immédiat
+  const tempMsg: PendingMessage  = {
+    id: Date.now(), // id temporaire
+    content: messageData.content ?? null,
+    audio_url: messageData.audio_url ?? null,
+    sender_role: "client",
+    __pending: true,
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
+  setPendingMessages((prev) => [...prev, tempMsg]);
+  if (messageData.content) setInput("");
 
-  const fmtTime = (s: number) =>
-    `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60)
-      .toString()
-      .padStart(2, "0")}`;
+  const newMsg = await sendMessage(messageData);
+
+  // Retire le message temporaire et ajoute le vrai si l'envoi a réussi
+  setPendingMessages((prev) => prev.filter((m) => m.id !== tempMsg.id));
+  if (newMsg) {
+  setMessages((prev) =>
+    prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]
+  );
+}
+
+
+  setSending(false);
+};
+
 
   // --- UI ---
   return (
@@ -318,172 +175,86 @@ export default function ContactPage() {
         ) : (
           <AnimatePresence>
             {messages.map((msg) => {
-              const isClient = msg.sender_role === "client";
-              const isAudio = !!msg.audio_url;
-              
-              return (
-                <motion.div
-                  key={`${msg.id}-${msg.created_at}-${msg.content}`}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 10 }}
-                  className={`flex ${isClient ? "justify-end" : "justify-start"}`}
-                >
-                  <div className="flex flex-col max-w-[75%] gap-1">
-                    <div
-                      className={`rounded-2xl px-4 py-3 shadow-sm ${
-                        isAudio
-                          ? isClient
-                            ? "bg-green-100 border border-green-200"
-                            : "bg-gray-100 border border-gray-200"
-                          : isClient
-                          ? "bg-green-200 border border-green-300"
-                          : "bg-gray-100 border border-gray-200"
-                      }`}
-                    >
-                      {isAudio ? (
-                        <audio 
-                          controls 
-                          src={msg.audio_url ?? undefined} 
-                          className="w-48 h-8 rounded-md"
-                          onPlay={(e) => {
-          // Pause tous les autres éléments audio quand celui-ci est joué
-          document.querySelectorAll('audio').forEach(audio => {
-            if (audio !== e.currentTarget) {
-              audio.pause();
-            }
-          });
-        }}
-                        />
-                      ) : (
-                        <p className="text-sm whitespace-pre-wrap break-words text-gray-900">
-                          {msg.content}
-                        </p>
-                      )}
-                      <div className="text-xs mt-1 opacity-70 text-right text-gray-600">
-                        {new Date(msg.created_at).toLocaleTimeString('fr-FR', {
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              );
+  const isClient = msg.sender_role === "client";
+  const isAudio = !!msg.audio_url;
+
+  return (
+    <motion.div
+      key={msg.id}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 10 }}
+      className={`flex ${isClient ? "justify-end" : "justify-start"}`}
+    >
+      <div className="flex flex-col max-w-[75%] gap-1">
+        <div
+          className={`rounded-2xl px-4 py-3 shadow-sm ${
+            isAudio
+              ? isClient
+                ? "bg-green-100 border border-green-200"
+                : "bg-gray-100 border border-gray-200"
+              : isClient
+              ? "bg-green-200 border border-green-300"
+              : "bg-gray-100 border border-gray-200"
+          } ${pendingMessages.find(m => m.id === msg.id) ? "opacity-70" : ""}`}
+        >
+          {isAudio ? (
+            <AudioMessage src={msg.audio_url!} />
+          ) : (
+            <p className="text-sm whitespace-pre-wrap break-words text-gray-900">
+              {msg.content}
+            </p>
+          )}
+          <div className="text-xs mt-1 opacity-70 text-right text-gray-600">
+            {new Date(msg.created_at).toLocaleTimeString("fr-FR", {
+              hour: "2-digit",
+              minute: "2-digit",
             })}
+            {pendingMessages.find(m => m.id === msg.id) && " • Envoi..."}
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+})}
+{pendingMessages.map((msg) => (
+  <motion.div
+    key={msg.id}
+    initial={{ opacity: 0, y: 10 }}
+    animate={{ opacity: 1, y: 0 }}
+    exit={{ opacity: 0, y: 10 }}
+    className="flex justify-end"
+  >
+    <div className="flex flex-col max-w-[75%] gap-1">
+      <div className="rounded-2xl px-4 py-3 shadow-sm bg-green-200 border border-green-300 opacity-70">
+        {msg.audio_url ? (
+          <AudioMessage src={msg.audio_url} />
+        ) : (
+          <p className="text-sm whitespace-pre-wrap break-words text-gray-900">
+            {msg.content}
+          </p>
+        )}
+        <div className="text-xs mt-1 text-right text-gray-600">
+          Envoi…
+        </div>
+      </div>
+    </div>
+  </motion.div>
+))}
+
           </AnimatePresence>
         )}
         <div ref={bottomRef} />
       </div>
 
-      {/* ZONE D'ENTRÉE */}
-      <div className="border-t border-gray-200 bg-white p-3 flex flex-col gap-3 sticky bottom-0 shadow-inner">
-        <AnimatePresence mode="wait">
-          {/* MODE TEXTE */}
-          {!isRecording && !previewUrl && (
-            <motion.div
-              key="text"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="flex items-end gap-2"
-            >
-              <textarea
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Écrivez un message…"
-                rows={1}
-                className="flex-1 rounded-2xl px-4 py-3 bg-gray-100 text-gray-900 text-sm focus:outline-none focus:ring-2 focus:ring-green-300 border-none resize-none min-h-[44px] max-h-[120px] placeholder-gray-500"
-                style={{ overflow: "hidden" }}
-              />
-              {input.trim() ? (
-                <button
-                  onClick={handleSend}
-                  className="p-3 rounded-full bg-green-500 hover:bg-green-600 text-white transition shadow-sm mb-1 flex-shrink-0"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              ) : (
-                <button
-                  onClick={startRecording}
-                  className="p-3 rounded-full bg-gray-100 hover:bg-gray-200 transition shadow-sm mb-1 flex-shrink-0"
-                >
-                  <Mic className="w-4 h-4 text-gray-700" />
-                </button>
-              )}
-            </motion.div>
-          )}
-
-          {/* ENREGISTREMENT EN COURS */}
-          {isRecording && (
-            <motion.div
-              key="recording"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="flex items-center justify-between"
-            >
-              <div className="flex items-center gap-3 text-red-500 font-medium">
-                <span className="animate-pulse">●</span>
-                <span className="text-gray-900">{fmtTime(recordSeconds)}</span>
-                <span className="text-gray-500">Enregistrement…</span>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={stopRecording}
-                  className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center gap-2 text-sm shadow-sm transition-colors"
-                >
-                  <Pause className="w-4 h-4" /> Stop
-                </button>
-                <button
-                  onClick={cancelRecording}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-full flex items-center gap-2 text-sm shadow-sm transition-colors"
-                >
-                  <X className="w-4 h-4" /> Annuler
-                </button>
-              </div>
-            </motion.div>
-          )}
-
-          {/* PRÉVISUALISATION AUDIO */}
-          {!isRecording && previewUrl && (
-            <motion.div
-              key="preview"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="flex items-center justify-between"
-            >
-              <div className="flex items-center gap-3">
-                <audio 
-                  controls 
-                  src={previewUrl} 
-                  className="w-48 h-8 rounded-md"
-                />
-                <span className="text-xs text-gray-500">
-                  Prévisualisation • {fmtTime(recordSeconds)}
-                </span>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={handleSend}
-                  className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-full text-sm flex items-center gap-2 shadow-sm transition-colors"
-                >
-                  <Send className="w-4 h-4" /> Envoyer
-                </button>
-                <button
-                  onClick={cancelRecording}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-full text-sm flex items-center gap-2 shadow-sm transition-colors"
-                >
-                  <X className="w-4 h-4" /> Annuler
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      {/* COMPOSANT AUDIO CHAT */}
+      <AudioChat
+        selectedClient="client" // Toujours le client courant dans cette page
+        onSendMessage={handleSendMessage}
+        input={input}
+        setInput={setInput}
+        sending={sending}
+      />
     </div>
   );
 }
