@@ -53,7 +53,7 @@ export default function NotificationButton() {
 
         await fetch("/api/proxy/api/client/push/unsubscribe", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "text/plain" },
           credentials: "include",
           body: JSON.stringify({ endpoint: existingSub.endpoint }),
         })
@@ -79,7 +79,7 @@ export default function NotificationButton() {
 
       await fetch("/api/proxy/api/client/push/subscribe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "text/plain" },
         credentials: "include",
         body: JSON.stringify(newSub.toJSON()),
       })
