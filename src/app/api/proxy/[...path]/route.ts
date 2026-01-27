@@ -205,14 +205,21 @@ export function DELETE(
 }
 
 export function OPTIONS(req: NextRequest) {
+  const origin = req.headers.get("origin");
+
+  if (!origin) {
+    return new NextResponse(null, { status: 204 });
+  }
+
   return new NextResponse(null, {
-    status: 200,
+    status: 204,
     headers: {
-      "Access-Control-Allow-Origin": req.headers.get("origin") || "*",
+      "Access-Control-Allow-Origin": origin, // JAMAIS "*"
       "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", // Updated to include PATCH
+      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
-        "Content-Type, Authorization, X-API-KEY, Cookie",
+        "Content-Type, Authorization, X-API-KEY",
+      "Vary": "Origin", // 🔥 CRITIQUE en prod
     },
   });
 }
